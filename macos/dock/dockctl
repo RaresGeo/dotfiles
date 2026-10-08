@@ -390,9 +390,9 @@ workspaces_apply() {
 #
 # So on docking: unmute, lamp white, sidetone on. Starting from a known state
 # matters because a mute left over from before the handover is invisible by
-# design -- micctl mutes the microphone rather than the sink precisely so that
-# nothing can see it -- and the lamp, which is the one indicator, is on the card
-# that just came back from the other machine.
+# design -- micctl zeroes the card's input gain rather than setting a mute flag,
+# precisely so that nothing can read it -- and the lamp, which is the one
+# indicator, is on the card that just came back from the other machine.
 #
 # Only on the transition into docked. Asserting this every poll would fight the
 # mute key: press Option+B and five seconds later the watcher would unmute you.
@@ -469,9 +469,9 @@ mic_pending_run() {
     # One attempt once it is ready, then disarm either way. Retrying a write
     # that failed on a card that just told us it was ready means hammering a
     # card that is in trouble, which is the shape of the problem rather than
-    # the fix -- and the chain re-asserts the mute flag from its own state file
-    # regardless, so what a failure here actually loses is the lamp and the
-    # sidetone. `micctl mute off` puts both back by hand.
+    # the fix. Nothing re-asserts it afterwards -- the chain that used to do
+    # that is gone -- so a failure here leaves the card at whatever level and
+    # colour the other machine left. `micctl claim` puts it all back by hand.
     mic_pending_clear
     # `claim` is micctl's "a card just arrived" entry point: unmute, sidetone
     # on, lamp live, and whichever input settings that machine has turned on.

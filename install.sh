@@ -29,7 +29,7 @@ Modules:
   nvim      ~/.config/nvim and lazy.nvim plugins
   herdr     ~/.config/herdr/config.toml            (Omarchy or macOS)
   macos     Alacritty, CLI tools, system defaults  (macOS only)
-  audio     gated mic, sidetone, Option+B mute     (macOS only)
+  audio     mic mute, sidetone, mute lamp          (macOS only)
   karabiner key remaps and launcher shortcuts     (macOS only)
   omniwm    tiling window manager                (macOS only)
   omarchy   Hyprland overrides and theme hooks     (Omarchy only)

@@ -5,11 +5,11 @@
 # it directly, macOS does the routing, and this script only provides the key
 # that mutes it and the indicators that say so.
 #
-#   mute      sets CoreAudio's own mute flag on the CARD's capture side. The
-#             flag is deliberately not the one an app can read: Chrome reads a
-#             mute flag and Google Meet answers a deliberate Option+B with
-#             "your microphone is muted" over the top of its own mute button.
-#             See hw_mute().
+#   mute      takes the CARD's input gain to zero, rather than setting the
+#             mute flag an app can read: Chrome reads that flag and Google Meet
+#             answers a deliberate Option+B with "your microphone is muted"
+#             over the top of its own mute button. Nothing reports a gain of
+#             zero as a mute. See hw_mute().
 #   sidetone  the card's own analog monitoring of the mic back to its output,
 #             switched with mute. Zero latency, because the signal never
 #             reaches the host -- and for the same reason it carries no gate.
@@ -53,8 +53,9 @@ PATH="/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:/usr/bin:/bin:/usr/sbi
 
 STATE_DIR="${MIC_STATE_DIR:-$HOME/.local/state/audio}"
 MUTE_STATE_FILE="$STATE_DIR/muted"
-# Only used by the volume fallback in hw_mute_by_volume, for hardware with no
-# mute control of its own.
+# The input gain to restore on unmute. Load-bearing for the default mechanism:
+# zeroing the gain is the mute, so this file is the only record of what the
+# level was before it. See hw_mute_by_volume.
 MUTE_VOLUME_FILE="$STATE_DIR/premute-gain"
 
 # ---------------------------------------------------------------------------
@@ -109,6 +110,26 @@ MIC_CLAIM_DEFAULT_INPUT="${MIC_CLAIM_DEFAULT_INPUT:-0}"
 MIC_ASSERT_INPUT_SOURCE="${MIC_ASSERT_INPUT_SOURCE:-0}"
 MIC_INPUT_SOURCE="${MIC_INPUT_SOURCE:-}"
 
+# How the mute key reaches silence. Both values get there; they differ only in
+# what an app can read back, which is the whole of why this variable exists.
+#
+#   gain  take the card's input gain to zero. Nothing reports input gain as a
+#         mute, so Meet has nothing to announce. Costs a remembered level, and
+#         Chrome's AGC writes this same property -- see hw_mute_by_volume.
+#   flag  CoreAudio's input mute flag. Mutes with no state to keep, but every
+#         app holding the card can read it, which is the bug this moved off.
+#
+# `gain` is the default because apps hold the card directly here. On a machine
+# where nothing holds the mic, `flag` is the better of the two and this is the
+# one variable that says so.
+MIC_MUTE_MECHANISM="${MIC_MUTE_MECHANISM:-gain}"
+
+# Where the gain goes back to when there is no remembered level to go back to:
+# a card that re-enumerated mid-mute, or a cleared state directory. Empty means
+# full scale, which on this card is half again louder than its own 0.65 -- so
+# it is worth setting per machine.
+MIC_GAIN_LIVE="${MIC_GAIN_LIVE:-}"
+
 # The card's own analog sidetone. Empty means "do not manage it".
 #
 # Volatile, and shared: the desk machine turns it OFF when it takes the card,
@@ -120,8 +141,8 @@ MIC_SIDETONE_DB="${MIC_SIDETONE_DB:-6}"
 
 # The card's lamp as a mute indicator. Muting switches the sidetone off as
 # well, so you can hear that you are muted -- but only while you are talking,
-# and nothing else shows it: a mute on the capture side is deliberately
-# invisible to every app. A colour tells you at a glance.
+# and no app will show it: a mute no app can read is a mute no app can display.
+# A colour tells you at a glance.
 #
 # Both empty means "do not touch the lighting", which is right for a device
 # that has none. "R G B", 0-255 each. Needs the third-party G6 CLI, which is
@@ -187,6 +208,12 @@ device_exists() {
 #   answering  it returns its own mute flag. Being listed is not the same as
 #              being usable, and that gap is the whole point: the write that
 #              failed above went to a device `device_exists` had accepted.
+#
+#              This is deliberately a READ of the flag the mute no longer
+#              writes. It stays the probe because reading it is invisible to
+#              every app, every input measured here answers on it, and it is
+#              one property rather than one per mechanism. `micctl ready` and
+#              therefore the whole of dockctl's arming loop rest on it.
 #   settled    both of the above have held at every check for
 #              MIC_SETTLE_SECONDS, which a card stuck re-enumerating cannot
 #              manage.
@@ -288,59 +315,77 @@ mic_device_fast() {
 # Mute
 # ---------------------------------------------------------------------------
 
-# Mute belongs on the capture side of the card, and that is the whole of it.
+# Mute belongs on the capture side of the card. WHICH capture-side control it
+# uses is the part that had to change, and the reason is topology rather than
+# taste.
 #
-# The obvious implementation is CoreAudio's mute flag on the default input --
-# which is now the card itself, so the flag would sit on the very device every
-# app is holding. Chrome reads it and Google Meet answers a deliberate Option+B
+# The obvious implementation is CoreAudio's mute flag, and it WAS invisible
+# here -- not because of anything about the flag, but because apps held
+# BlackHole while the flag went on the physical card, and those were two
+# different devices. Then the chain went and apps began selecting the card
+# directly, so the identical write started landing on the exact device Chrome
+# has open. Chrome reads the flag and Google Meet answers a deliberate Option+B
 # with "your microphone is muted" over the top of its own mute button. Being
 # told in every call that the thing you just did on purpose is a fault is worse
 # than the problem the flag solved.
 #
-# `coreaudio-ctl mute` therefore writes the capture-side flag on the named
-# device rather than going through the default-input API SwitchAudioSource uses
-# -- its -m ignores -s and only ever acts on the current default input, which is
-# why that helper exists at all. An app reading the device's mute property does
-# not see this, and what it captures is digital silence.
+# So the mute moves to a control that silences the capture without ever
+# claiming to: the card's input GAIN, taken to zero. Nothing reports input gain
+# as a mute, so what Meet sees is a live, unmuted device carrying a silent room.
 #
-# Measured through a capture that was already open: peak amplitude 0.000639
-# with the mic live, exactly 0.000000 muted. The write reaches an open capture,
-# so nothing has to be restarted around it, and it costs 45.5ms.
+# Measured on this card: peak amplitude 0.000613 at the G6's own gain of 0.65,
+# exactly 0.000000 at zero. The write reaches a capture that is already open,
+# so nothing has to be restarted around it.
+#
+# What this does NOT buy, said plainly: the input slider in System Settings >
+# Sound > Input sits at zero while muted, because `coreaudio-ctl volume set`
+# writes element 0 and every channel. A person looking at that panel can tell.
+# No app asking the device whether it is muted can, and that was the point.
 #
 # $1 = 1 | 0 | toggle, $2 = device, defaulting to the card.
 # Echoes the state it left behind, so no caller has to read it back.
 hw_mute() {
-    local want="$1" dev="${2:-}" out rc
+    local want="$1" dev="${2:-}" rc
     [[ -n "$dev" ]] || dev="$(mic_device_fast)"
     if [[ ! -x "$COREAUDIO_CTL" ]]; then
         echo "$COREAUDIO_CTL is missing -- run ./install.sh audio" >&2
         return 1
     fi
-    out="$("$COREAUDIO_CTL" mute set "$dev" "$want" 2>/dev/null)"; rc=$?
-    if (( rc == 0 )); then
-        [[ "$out" == 1 ]] && printf 'muted' || printf 'live'
-        return 0
+    if [[ "$MIC_MUTE_MECHANISM" == flag ]]; then
+        hw_mute_by_flag "$want" "$dev"
+        return
     fi
-    # 3 is specifically "this device has no mute control of its own". Anything
-    # else is a write that failed, and claiming a mute that did not happen is
-    # the one outcome worth refusing outright.
-    if (( rc != 3 )); then
-        echo "could not mute '$dev'" >&2
-        return 1
-    fi
-    hw_mute_by_volume "$want" "$dev"
+    hw_mute_by_volume "$want" "$dev"; rc=$?
+    (( rc == 0 )) && return 0
+    # 3 and only 3 means this device has no settable input gain at all. Then a
+    # mute every app can see still beats no mute, so the flag is the floor.
+    # Any other code is a write that failed, and claiming a mute that did not
+    # happen is the one outcome worth refusing outright.
+    (( rc == 3 )) || return 1
+    hw_mute_by_flag "$want" "$dev"
 }
 
-# A mic with no mute control of its own: take its input gain to zero instead.
-# The same silence and the same invisibility -- measured at 0.000613 at the G6's
-# own gain of 0.65 and exactly 0.000000 at zero -- but the level has to be
-# remembered across the mute, which is why this is the fallback and not the
-# mechanism. Every input measured here has a settable mute flag (the G6, the
-# built-in mic, a C920); this is for hardware that does not.
+# Input gain to zero: the mechanism, now that the card is held directly.
+#
+# The level has to be remembered across the mute, which is the whole cost of
+# doing it this way, and was the reason the flag was preferred while the flag
+# was still invisible.
+#
+# THE RISK WORTH KNOWING ABOUT: Chrome's WebRTC automatic gain control writes
+# this same property. Facing pure silence it can ramp the gain back up, which
+# would un-mute you mid-call and say nothing about it -- strictly worse than
+# the cosmetic problem this fixes. mute_status reports a device that disagrees
+# with the recorded mute for exactly that reason, and MIC_MUTE_MECHANISM=flag
+# is the way out if it ever starts happening.
+#
+# Returns 3, distinctly, when the device has no settable gain, so hw_mute can
+# tell "cannot do it this way" from "tried it and it failed".
 hw_mute_by_volume() {
-    local want="$1" dev="$2" now muted=0 back
-    if ! now="$("$COREAUDIO_CTL" volume get "$dev" 2>/dev/null)"; then
-        echo "'$dev' has neither a mute control nor an input gain" >&2
+    local want="$1" dev="$2" now muted=0 back rc
+    now="$("$COREAUDIO_CTL" volume get "$dev" 2>/dev/null)"; rc=$?
+    if (( rc != 0 )) || [[ -z "$now" ]]; then
+        (( rc == 3 )) && return 3
+        echo "could not read the input gain on '$dev'" >&2
         return 1
     fi
     awk -v v="$now" 'BEGIN { exit !(v > 0) }' || muted=1
@@ -350,30 +395,80 @@ hw_mute_by_volume() {
         # function's own work seen on a second mute, and restoring it would
         # leave the mic silent with everything else reporting live.
         (( muted )) || printf '%s\n' "$now" > "$MUTE_VOLUME_FILE"
-        "$COREAUDIO_CTL" volume set "$dev" 0 >/dev/null || return 1
+        "$COREAUDIO_CTL" volume set "$dev" 0 >/dev/null 2>&1; rc=$?
+        (( rc == 3 )) && return 3
+        (( rc == 0 )) || { echo "could not mute '$dev'" >&2; return 1; }
         printf 'muted'
     else
+        # In order: the level this mute recorded, the one configured for this
+        # machine, then full scale. Full scale is the wrong answer on a card
+        # that lives at 0.65, which is why MIC_GAIN_LIVE sits in front of it.
         back="$(cat "$MUTE_VOLUME_FILE" 2>/dev/null)"
+        [[ -n "$back" ]] || back="$MIC_GAIN_LIVE"
         [[ -n "$back" ]] || back=1
-        "$COREAUDIO_CTL" volume set "$dev" "$back" >/dev/null || return 1
+        "$COREAUDIO_CTL" volume set "$dev" "$back" >/dev/null 2>&1; rc=$?
+        (( rc == 3 )) && return 3
+        (( rc == 0 )) || { echo "could not unmute '$dev'" >&2; return 1; }
+        # Also clear the flag, which this mechanism never sets but which can be
+        # set anyway: left behind by the version of this script that used it, or
+        # written by the desk machine while it had the card. A stale 1 there
+        # silences you with the gain restored and every indicator reading live,
+        # so unmute means "nothing is muting this device", not "my control is
+        # off". Costs one write on a path that is not time-critical.
+        "$COREAUDIO_CTL" mute set "$dev" 0 >/dev/null 2>&1 || true
         printf 'live'
     fi
+}
+
+# CoreAudio's input mute flag. Kept for two reasons: it is the only mute
+# available on hardware with no settable input gain, and a machine where
+# nothing holds the mic directly is better served by it -- one variable,
+# MIC_MUTE_MECHANISM=flag.
+#
+# `coreaudio-ctl mute` writes it on the NAMED device rather than through the
+# default-input API SwitchAudioSource uses: its -m ignores -s and only ever
+# acts on the current default input, which is why that helper exists at all.
+hw_mute_by_flag() {
+    local want="$1" dev="$2" out rc
+    out="$("$COREAUDIO_CTL" mute set "$dev" "$want" 2>/dev/null)"; rc=$?
+    if (( rc == 0 )); then
+        [[ "$out" == 1 ]] && printf 'muted' || printf 'live'
+        return 0
+    fi
+    echo "could not mute '$dev'" >&2
+    return 1
 }
 
 # The state, read from the device. Fails, printing nothing, when there is no
 # device to ask -- the card is on the other side of the USB switch, or the
 # helper was never built.
+#
+# This has to ask about the control the mute actually uses. Reading the flag
+# first would report `live` through every gain-muted call, because the flag is
+# not written any more and sits at 0 forever -- and this answer is what feeds
+# the lamp, `status` and mute_status.
 hw_mute_state() {
-    local dev="${1:-}" v
+    local dev="${1:-}" v flag
     [[ -x "$COREAUDIO_CTL" ]] || return 1
     [[ -n "$dev" ]] || dev="$(mic_device_fast)"
-    if v="$("$COREAUDIO_CTL" mute get "$dev" 2>/dev/null)" && [[ -n "$v" ]]; then
-        [[ "$v" == 1 ]] && printf 'muted' || printf 'live'
-        return 0
+    if [[ "$MIC_MUTE_MECHANISM" != flag ]]; then
+        if v="$("$COREAUDIO_CTL" volume get "$dev" 2>/dev/null)" && [[ -n "$v" ]]; then
+            if awk -v x="$v" 'BEGIN { exit !(x > 0) }'; then
+                # The gain is up, but EITHER control silences this device, so
+                # a flag set by an older version of this script or by the desk
+                # machine still means muted. Reporting `live` on the strength
+                # of the gain alone is how you end up inaudible and reassured.
+                flag="$("$COREAUDIO_CTL" mute get "$dev" 2>/dev/null)"
+                [[ "$flag" == 1 ]] && printf 'muted' || printf 'live'
+            else
+                printf 'muted'
+            fi
+            return 0
+        fi
+        # No input gain at all, so the flag is what this device was muted with.
     fi
-    # No mute control, so zero input gain is what mute means on this device.
-    v="$("$COREAUDIO_CTL" volume get "$dev" 2>/dev/null)" && [[ -n "$v" ]] || return 1
-    awk -v x="$v" 'BEGIN { exit !(x > 0) }' && printf 'live' || printf 'muted'
+    v="$("$COREAUDIO_CTL" mute get "$dev" 2>/dev/null)" && [[ -n "$v" ]] || return 1
+    [[ "$v" == 1 ]] && printf 'muted' || printf 'live'
 }
 
 # ---------------------------------------------------------------------------
@@ -491,15 +586,15 @@ rgb_apply() {
 
 # toggle, on and off are one function because the device decides the outcome
 # rather than a state file: `toggle` is resolved inside the helper, in the same
-# process that writes the flag, and all three paths then follow whatever state
-# comes back.
+# process that writes the control, and all three paths then follow whatever
+# state comes back.
 #
 # The order is load-bearing on both paths. Muting switches the sidetone off
 # before repainting the lamp, so you stop hearing yourself the moment you press
-# the key; unmuting writes the flag before the lamp goes white, so the lamp is
-# never white while you are still inaudible.
+# the key; unmuting restores the gain before the lamp goes white, so the lamp
+# is never white while you are still inaudible.
 #
-# The MUTE FLAG IS NOT GATED on the card being settled, and that is deliberate:
+# THE MUTE WRITE IS NOT GATED on the card being settled, and that is deliberate:
 # a keypress has to act, and a card mid-restart is a worse reason to swallow
 # Option+B than it is to delay a write nobody asked for. The lamp inside
 # rgb_apply IS gated, because that one is a firmware write -- so a keypress
@@ -532,9 +627,13 @@ mute_apply() {
 # dockctl runs on docking, behind `micctl ready`.
 #
 # Unmuted is the state to start from because a mute left over from before the
-# handover is invisible by design -- the flag is where no app can see it -- and
-# the lamp, which is the one indicator, is on the card that just came back from
-# the other machine, where it was set to whatever that machine wanted.
+# handover is invisible by design -- no app can read it -- and the lamp, which
+# is the one indicator, is on the card that just came back from the other
+# machine, where it was set to whatever that machine wanted.
+#
+# This is also what puts the gain back after a card re-enumerated mid-mute: a
+# fresh arrival has the card's own default level, not the zero we left, and
+# `mute_apply off` restores the remembered one over the top of it.
 #
 # The two input settings are no-ops unless their variables are turned on.
 mic_claim() {
@@ -545,9 +644,26 @@ mic_claim() {
     mute_apply off
 }
 
+# What the device says, and -- when they differ -- what we believe instead.
+#
+# The disagreement is worth printing rather than smoothing over. A mute this
+# invisible has no other way to announce that it has stopped being a mute, and
+# there are two real ways for that to happen: the card re-enumerated and came
+# back at its own gain, or something else wrote the gain while we held it at
+# zero. Chrome's AGC is the candidate for the second; see hw_mute_by_volume.
 mute_status() {
-    hw_mute_state && { echo; return 0; }
-    [[ -e "$MUTE_STATE_FILE" ]] && echo "muted" || echo "live"
+    local dev_state
+    if dev_state="$(hw_mute_state)" && [[ -n "$dev_state" ]]; then
+        if [[ "$dev_state" == live && -e "$MUTE_STATE_FILE" ]]; then
+            echo "live  (but recorded as muted -- something released the mute)"
+        else
+            echo "$dev_state"
+        fi
+        return 0
+    fi
+    # Nothing to ask: the card is away, or the helper was never built.
+    [[ -e "$MUTE_STATE_FILE" ]] && echo "muted (recorded; the device cannot be reached)" \
+                                || echo "live (recorded; the device cannot be reached)"
 }
 
 # ---------------------------------------------------------------------------
@@ -582,7 +698,11 @@ status() {
 
     echo "Mute"
     printf '  state          %s\n' "$(mute_status)"
-    printf '  applied to     %s  (capture side, where no app can see it)\n' "$mic"
+    printf '  applied to     %s\n' "$mic"
+    printf '  mechanism      %s\n' \
+        "$( [[ "$MIC_MUTE_MECHANISM" == flag ]] \
+            && echo "input mute flag  [every app can read this]" \
+            || echo "input gain to zero  (restores to $(cat "$MUTE_VOLUME_FILE" 2>/dev/null || echo "${MIC_GAIN_LIVE:-1.0000}"))" )"
     echo
     echo "Microphone"
     printf '  device         %s%s\n' "$mic" \
@@ -628,9 +748,12 @@ status() {
     echo "Apps talk to the card directly -- there is no virtual device and no gate"
     echo "any more. Meet, Slack and Teams gate on their own side; OBS has its own."
     echo
-    echo "Mute sets the flag on the capture side, so apps see a live device carrying"
-    echo "a silent room and cannot tell you are muted. The lamp and the sidetone are"
-    echo "the only indicators; nothing will say it for you, which is the point."
+    echo "Mute takes the card's input gain to zero rather than setting the mute flag,"
+    echo "because apps hold the card directly and Meet announces a flag it can read."
+    echo "Nothing reads a gain of zero as a mute, so what an app sees is a live device"
+    echo "carrying a silent room. The lamp and the sidetone are the only indicators;"
+    echo "nothing will say it for you, which is the point. The one thing that does"
+    echo "show is the input slider in System Settings > Sound > Input, sitting at zero."
     if [[ -n "$src" ]] && ! input_source_is_mic "$src"; then
         echo
         echo "NOTE: '$mic' is set to '$src', which carries no microphone, so every app"
@@ -645,8 +768,9 @@ micctl -- mute, sidetone and the mute lamp for the desk microphone
 
   micctl mute [toggle|on|off|status]   default: toggle  (bound to Option+B)
                                        also switches the sidetone and the lamp.
-                                       Mutes the capture side, so apps cannot
-                                       see it and cannot object
+                                       Zeroes the card's input gain rather than
+                                       setting a mute flag, so no app can read
+                                       it and object
   micctl sidetone [on|off|status]      the card's analog monitoring
   micctl claim                         assert what a just-arrived card forgets:
                                        unmuted, sidetone on, lamp live. What
