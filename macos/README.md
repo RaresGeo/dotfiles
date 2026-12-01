@@ -35,6 +35,8 @@ Super as Command and Alt as Option; `option_as_alt` makes Alt a real Meta in the
 terminal, so terminal apps' `alt+...` keys, zsh word motions and nvim `<M-...>` work
 as on Linux.
 
+Super+` is remapped to Option+` by a Karabiner rule, since macOS takes Cmd+` for window cycling. See [karabiner/README.md](../karabiner/README.md).
+
 ## When shortcuts stop working
 
 Run `macos/doctor.sh`. If it reports **secure input** held by some app, no

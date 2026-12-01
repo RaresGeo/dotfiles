@@ -14,6 +14,7 @@ Input Monitoring.
 |------|------|
 | `builtin-keyboard.json` | On the MacBook's own keyboard, swaps fn and left Ctrl so Ctrl sits in the corner. External keyboards are untouched: the built-in one is the only keyboard that reports no vendor or product ID. |
 | `rules/launchers.json` | **Cmd+Enter**: a new Alacritty instance. **Cmd+Shift+B**: a new window of the default browser. |
+| `rules/alacritty-super-grave.json` | **Super+`** in Alacritty sends Option+`, which nvim's terminal toggle uses. macOS takes Cmd+` for window cycling before the app sees it. |
 | `bin/open-browser` | Works out the default browser and opens a new window the way that browser needs (Chromium, Firefox-based, Safari) |
 
 Karabiner owns `~/.config/karabiner/karabiner.json`, so `install.sh` merges into
