@@ -111,6 +111,27 @@ claim_lamp() {
     return 0
 }
 
+# The input level PipeWire holds for the card, 100% = 0 dB.
+# WirePlumber restores its saved level whenever the card comes back, so it is
+# set here on arrival and left alone after that, so a change made in
+# pavucontrol still sticks until the next arrival.
+SOURCE_VOLUME="${G6_SOURCE_VOLUME:-100%}"
+
+claim_source_volume() {
+    local src
+    for _ in $(seq 15); do
+        src="$(pactl list short sources | awk '/alsa_input\.usb-Creative_Technology_Ltd_Sound_BlasterX_G6/ {print $2; exit}')"
+        [ -n "$src" ] && break
+        sleep 1
+    done
+    [ -n "$src" ] || return 0
+    # Give WirePlumber time to finish its restore, or its value wins.
+    sleep 2
+    pactl set-source-volume "$src" "$SOURCE_VOLUME" >/dev/null 2>&1 \
+        && echo "g6-mic-guard: input level -> $SOURCE_VOLUME" >&2
+    return 0
+}
+
 had_card=0
 while true; do
     if ! CARD="$(find_card)"; then
@@ -122,6 +143,7 @@ while true; do
     if [ "$had_card" -eq 0 ]; then
         had_card=1
         claim_lamp
+        claim_source_volume
         # Record which control the sidetone turned out to be, once per arrival.
         # It is the one name here that was not read off the hardware, so saying
         # what it resolved to is worth a line.
