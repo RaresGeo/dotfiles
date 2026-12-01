@@ -20,7 +20,7 @@ brew install bash                       # the installers need bash 4+; macOS shi
 
 | File | Linked to / effect |
 |------|--------------------|
-| `Brewfile` | bash, Nerd Font, CLI tools (fzf, zoxide, eza, bat, btop, gh, mise, herdr, ...) |
+| `Brewfile` | bash, Nerd Font, CLI tools (fzf, zoxide, eza, bat, btop, gh, mise, ...) |
 | `alacritty/alacritty.toml` | `~/.config/alacritty/alacritty.toml` |
 | `theme/kanagawa/` | `~/.local/state/omarchy/current/theme`, the path nvim, zsh and Alacritty read colors from |
 | `defaults.sh` | Fast key repeat, no press-and-hold popup, screenshots in `~/Pictures/Screenshots`, quittable Finder |
@@ -32,7 +32,7 @@ brew install bash                       # the installers need bash 4+; macOS shi
 Alacritty keeps the Linux bindings: Ctrl+Shift+Space vi mode, Ctrl+Shift+C/V,
 Ctrl+Shift+N new window, Ctrl+Shift+F/B search. On a PC keyboard macOS reads
 Super as Command and Alt as Option; `option_as_alt` makes Alt a real Meta in the
-terminal, so herdr's `alt+...` keys, zsh word motions and nvim `<M-...>` work
+terminal, so terminal apps' `alt+...` keys, zsh word motions and nvim `<M-...>` work
 as on Linux.
 
 ## When shortcuts stop working

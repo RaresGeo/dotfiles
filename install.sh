@@ -12,7 +12,7 @@ source "$DOTFILES_DIR/lib/os.sh"
 
 # Order matters: zsh and tmux register themed templates that the omarchy module
 # regenerates, so omarchy goes last.
-MODULE_ORDER=(zsh tmux nvim herdr macos karabiner aerospace omarchy)
+MODULE_ORDER=(zsh tmux nvim macos karabiner aerospace omarchy)
 
 # Modules that only make sense on one kind of host. --all skips these elsewhere;
 # naming one explicitly still runs it, and it will tell you why it cannot.
@@ -27,7 +27,6 @@ Modules:
   zsh       oh-my-zsh, plugins, ~/.zshrc
   tmux      TPM, plugins, ~/.tmux.conf
   nvim      ~/.config/nvim and lazy.nvim plugins
-  herdr     ~/.config/herdr/config.toml            (Omarchy or macOS)
   macos     Alacritty, CLI tools, system defaults  (macOS only)
   karabiner key remaps and launcher shortcuts     (macOS only)
   aerospace tiling window manager                (macOS only)
@@ -42,7 +41,6 @@ Options:
   -h, --help         Show this help
 
 Module-specific options are passed straight through, e.g.
-  ./install.sh herdr --with-claude
   ./install.sh nvim --no-plugins
 
 Examples:
@@ -68,8 +66,6 @@ skip_reason() {
         echo "needs Omarchy"
     elif in_list "$module" "${MACOS_ONLY[@]}" && ! is_macos; then
         echo "needs macOS"
-    elif [[ "$module" == "herdr" ]] && ! is_omarchy && ! is_macos; then
-        echo "needs Omarchy or macOS"
     fi
 }
 

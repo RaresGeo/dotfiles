@@ -23,7 +23,7 @@ padding.y = 14
 # No title bar: AeroSpace places and sizes the windows.
 decorations = "None"
 # On a PC keyboard macOS maps Alt to Option; make it a real Alt/Meta in the
-# terminal so herdr's alt+... keys, zsh word motions and nvim <M-...> work as
+# terminal so terminal apps' alt+... keys, zsh word motions and nvim <M-...> work as
 # on Linux. (Super arrives as Command: Cmd+C/V/N/T/W/Q are the Mac defaults.)
 option_as_alt = "Both"
 
@@ -43,6 +43,6 @@ bindings = [
   # Send Shift+Return as CSI-u so TUIs can distinguish it from Return.
   { key = "Return", mods = "Shift", chars = "\u001B[13;2u" },
 
-  # Alt+Shift+Return in CSI-u so tmux/herdr can match M-S-Enter, as on Linux.
+  # Alt+Shift+Return in CSI-u so tmux can match M-S-Enter, as on Linux.
   { key = "Return", mods = "Option|Shift", chars = "\u001B[13;4u" },
 ]

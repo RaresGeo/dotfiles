@@ -48,7 +48,6 @@ declare -A PACKAGE_GROUPS=(
     [zsh_essentials]="zsh curl git"
     [tmux_essentials]="tmux git"
     [nvim_essentials]="neovim git curl unzip ripgrep fd"
-    [herdr_essentials]="herdr"
 )
 
 # Package name overrides for distros where names differ

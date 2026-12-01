@@ -1,6 +1,6 @@
 # Dotfiles
 
-Neovim, tmux, zsh, herdr and Hyprland configuration, plus a macOS base layer,
+Neovim, tmux, zsh and Hyprland configuration, plus a macOS base layer,
 installed by symlink.
 
 This started life as just a neovim config and grew, so it is now organised as a
@@ -38,8 +38,7 @@ Useful flags:
 
 Distro and package manager are detected automatically; the flags are only there
 for overriding that. Unrecognised flags are passed straight through to the
-modules, so `./install.sh herdr --with-claude` and `./install.sh nvim
---no-plugins` work as expected.
+modules, so `./install.sh nvim --no-plugins` works as expected.
 
 Installs are idempotent. Anything real already sitting at a symlink target is
 moved aside to `<path>.bak.<timestamp>` first.
@@ -61,7 +60,6 @@ mv ~/.config/nvim ~/.config/dotfiles
 | [`nvim`](nvim/README.md) | `~/.config/nvim`, lazy.nvim plugins | any |
 | `tmux` | `~/.tmux.conf`, TPM and plugins | any |
 | `zsh` | `~/.zshrc`, oh-my-zsh and plugins | any |
-| `herdr` | `~/.config/herdr/config.toml` | Omarchy (ships with it) or macOS (Homebrew) |
 | `omarchy` | Hyprland overrides, theme hooks | Omarchy |
 | [`macos`](macos/README.md) | Alacritty, theme snapshot, CLI tools, system defaults | macOS |
 | [`karabiner`](karabiner/README.md) | Built-in keyboard remap, Cmd+Enter / Cmd+Shift+B launchers | macOS |
@@ -140,9 +138,6 @@ left out, for the same reason.
 │   ├── omarchy.sh
 │   ├── .zshrc              # -> ~/.zshrc
 │   └── zsh-colors.tpl      # themed template
-├── herdr/
-│   ├── install.sh
-│   └── config.toml         # -> ~/.config/herdr/config.toml
 ├── omarchy/
 │   ├── install.sh
 │   ├── hypr/*.lua          # -> ~/.config/hypr/
