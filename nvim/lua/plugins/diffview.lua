@@ -10,5 +10,8 @@ return {
 		view = {
 			default = { layout = "diff2_horizontal" },
 		},
+		file_panel = {
+			win_config = { width = 55 },
+		},
 	},
 }
