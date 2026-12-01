@@ -12,11 +12,11 @@ source "$DOTFILES_DIR/lib/os.sh"
 
 # Order matters: zsh and tmux register themed templates that the omarchy module
 # regenerates, so omarchy goes last.
-MODULE_ORDER=(zsh tmux nvim herdr omarchy)
+MODULE_ORDER=(zsh tmux nvim omarchy)
 
 # Modules that only make sense on an Omarchy host. --all skips these elsewhere;
 # naming one explicitly still runs it, and it will tell you why it cannot.
-OMARCHY_ONLY=(omarchy herdr)
+OMARCHY_ONLY=(omarchy)
 
 usage() {
     cat <<USAGE
@@ -26,7 +26,6 @@ Modules:
   zsh       oh-my-zsh, plugins, ~/.zshrc
   tmux      TPM, plugins, ~/.tmux.conf
   nvim      ~/.config/nvim and lazy.nvim plugins
-  herdr     ~/.config/herdr/config.toml            (Omarchy only)
   omarchy   Hyprland overrides and theme hooks     (Omarchy only)
 
 Options:
@@ -38,7 +37,6 @@ Options:
   -h, --help         Show this help
 
 Module-specific options are passed straight through, e.g.
-  ./install.sh herdr --with-claude
   ./install.sh nvim --no-plugins
 
 Examples:

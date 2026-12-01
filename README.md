@@ -1,6 +1,6 @@
 # Dotfiles
 
-Neovim, tmux, zsh, herdr and Hyprland configuration, installed by symlink.
+Neovim, tmux, zsh and Hyprland configuration, installed by symlink.
 
 This started life as just a neovim config and grew, so it is now organised as a
 set of independent modules. Each module owns a directory with its config and an
@@ -37,8 +37,7 @@ Useful flags:
 
 Distro and package manager are detected automatically; the flags are only there
 for overriding that. Unrecognised flags are passed straight through to the
-modules, so `./install.sh herdr --with-claude` and `./install.sh nvim
---no-plugins` work as expected.
+modules, so `./install.sh nvim --no-plugins` works as expected.
 
 Installs are idempotent. Anything real already sitting at a symlink target is
 moved aside to `<path>.bak.<timestamp>` first.
@@ -60,7 +59,6 @@ mv ~/.config/nvim ~/.config/dotfiles
 | [`nvim`](nvim/README.md) | `~/.config/nvim`, lazy.nvim plugins | no |
 | `tmux` | `~/.tmux.conf`, TPM and plugins | no |
 | `zsh` | `~/.zshrc`, oh-my-zsh and plugins | no |
-| `herdr` | `~/.config/herdr/config.toml` | yes (ships with it) |
 | `omarchy` | Hyprland overrides, theme hooks | yes |
 
 ## Omarchy
@@ -136,9 +134,6 @@ left out, for the same reason.
 │   ├── omarchy.sh
 │   ├── .zshrc              # -> ~/.zshrc
 │   └── zsh-colors.tpl      # themed template
-├── herdr/
-│   ├── install.sh
-│   └── config.toml         # -> ~/.config/herdr/config.toml
 └── omarchy/
     ├── install.sh
     ├── hypr/*.lua          # -> ~/.config/hypr/
