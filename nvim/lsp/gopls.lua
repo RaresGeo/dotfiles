@@ -22,21 +22,6 @@ return {
 			buffer = bufnr,
 			callback = organize_imports_go,
 		})
-
-		if client.name == "gopls" then
-			vim.keymap.set('n', '<leader>fs', function()
-				-- Search backwards for lines not starting with space, tab, or #
-				local pattern = '^[^ \\t#]'
-				local line = vim.fn.search(pattern, 'bn')
-
-				if line == 0 then
-					vim.notify('Couldn\'t find start of function', vim.log.levels.WARN)
-					return
-				end
-
-				vim.cmd('normal! ' .. line .. 'G')
-			end, { desc = 'Go to start of function' })
-		end
 	end,
 	settings = {
 		gopls = {
