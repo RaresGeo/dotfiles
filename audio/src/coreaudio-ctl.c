@@ -45,6 +45,7 @@
 //   coreaudio-ctl mute         set  <device> <0|1|toggle>
 //   coreaudio-ctl volume       get  <device>
 //   coreaudio-ctl volume       set  <device> <0..1>
+//   coreaudio-ctl volume       watch <device>          blocks; see volume_watch
 //
 // Exit 3 is reserved for "this device has no such control", as distinct from a
 // read or a write that failed, so a caller can fall back rather than report a
@@ -275,12 +276,109 @@ static int volume_cmd(AudioObjectID dev, const char *verb, const char *arg) {
     return 0;
 }
 
+// ---------------------------------------------------------------------------
+// volume watch <device> -- the guard's eyes.
+//
+// macOS has no lock on input gain: any app holding the card may write it, and
+// Zoom's "automatically adjust microphone volume" and Chrome's WebRTC AGC both
+// do, quietly, mid-call. So this blocks and prints one line per thing worth
+// reacting to, and `micctl guard` decides what to do about it:
+//
+//   arrived            the named device appeared (also printed at start)
+//   gone               it went -- across the USB switch, usually
+//   volume <v> mute <m> its gain (loudest element, as `volume get`) and the
+//                      capture mute flag, after any change to either, and on
+//                      a 5s tick as a safety net for a missed notification
+//
+// Policy stays in the shell on purpose; this only reports. Exits when stdout
+// goes away, which is the guard dying, so launchd restarts the pair together.
+// ---------------------------------------------------------------------------
+#include <dispatch/dispatch.h>
+#include <signal.h>
+
+static const char *w_name;
+static AudioObjectID w_dev = kAudioObjectUnknown;
+static dispatch_queue_t w_q;
+static AudioObjectPropertyListenerBlock w_block;
+static UInt32 w_top;
+
+static void w_emit(void) {
+    if (w_dev == kAudioObjectUnknown) return;
+    Float32 best = -1;
+    for (UInt32 el = 0; el <= w_top; el++) {
+        AudioObjectPropertyAddress a = { kAudioDevicePropertyVolumeScalar, kAudioObjectPropertyScopeInput, el };
+        Float32 v = 0; UInt32 sz = sizeof v;
+        if (!AudioObjectHasProperty(w_dev, &a)) continue;
+        if (AudioObjectGetPropertyData(w_dev, &a, 0, NULL, &sz, &v) == noErr && v > best) best = v;
+    }
+    UInt32 m = 0, msz = sizeof m;
+    if (AudioObjectGetPropertyData(w_dev, &kMute, 0, NULL, &msz, &m) != noErr) m = 0;
+    if (best < 0) return;
+    if (printf("volume %.4f mute %u\n", best, m ? 1u : 0u) < 0 || fflush(stdout) != 0) exit(0);
+}
+
+static void w_listen(int add) {
+    for (UInt32 el = 0; el <= w_top; el++) {
+        AudioObjectPropertyAddress a = { kAudioDevicePropertyVolumeScalar, kAudioObjectPropertyScopeInput, el };
+        if (!AudioObjectHasProperty(w_dev, &a)) continue;
+        if (add) AudioObjectAddPropertyListenerBlock(w_dev, &a, w_q, w_block);
+        else AudioObjectRemovePropertyListenerBlock(w_dev, &a, w_q, w_block);
+    }
+    if (AudioObjectHasProperty(w_dev, &kMute)) {
+        if (add) AudioObjectAddPropertyListenerBlock(w_dev, &kMute, w_q, w_block);
+        else AudioObjectRemovePropertyListenerBlock(w_dev, &kMute, w_q, w_block);
+    }
+}
+
+// Re-resolve the name. Device ids are not stable across a re-enumeration, so
+// a card that left and came back is a new object and needs new listeners.
+static void w_resolve(void) {
+    AudioObjectID now = find_device(w_name);
+    if (now == w_dev) return;
+    if (w_dev != kAudioObjectUnknown) {
+        w_listen(0);
+        w_dev = kAudioObjectUnknown;
+        printf("gone\n"); fflush(stdout);
+    }
+    if (now != kAudioObjectUnknown) {
+        w_dev = now;
+        w_top = input_channels(w_dev);
+        w_listen(1);
+        printf("arrived\n"); fflush(stdout);
+        w_emit();
+    }
+}
+
+static int volume_watch(const char *name) {
+    signal(SIGPIPE, SIG_DFL);
+    w_name = name;
+    w_q = dispatch_queue_create("micctl.guard", DISPATCH_QUEUE_SERIAL);
+    w_block = ^(UInt32 n, const AudioObjectPropertyAddress *a) { (void)n; (void)a; w_emit(); };
+
+    AudioObjectPropertyAddress devs = {
+        kAudioHardwarePropertyDevices, kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain };
+    AudioObjectAddPropertyListenerBlock(kAudioObjectSystemObject, &devs, w_q,
+        ^(UInt32 n, const AudioObjectPropertyAddress *a) { (void)n; (void)a; w_resolve(); });
+
+    dispatch_source_t t = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, w_q);
+    dispatch_source_set_timer(t, dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC), 5 * NSEC_PER_SEC, NSEC_PER_SEC);
+    dispatch_source_set_event_handler(t, ^{ w_resolve(); w_emit(); });
+    dispatch_resume(t);
+
+    dispatch_async(w_q, ^{ w_resolve(); });
+    dispatch_main();
+}
+
 int main(int argc, char **argv) {
+    // Before the lookup below: the watch has to start, and keep running, with
+    // the device absent.
+    if (argc >= 4 && !strcmp(argv[1], "volume") && !strcmp(argv[2], "watch"))
+        return volume_watch(argv[3]);
     if (argc < 4) {
         fprintf(stderr, "usage: coreaudio-ctl input-source get|list|set <device> [source]\n");
         fprintf(stderr, "       coreaudio-ctl playthru get|set <device> [0|1] [dB]\n");
         fprintf(stderr, "       coreaudio-ctl mute get|set <device> [0|1|toggle]\n");
-        fprintf(stderr, "       coreaudio-ctl volume get|set <device> [0..1]\n");
+        fprintf(stderr, "       coreaudio-ctl volume get|set|watch <device> [0..1]\n");
         return 2;
     }
     // coreaudio-ctl <group> <verb> <device> [...]

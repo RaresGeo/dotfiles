@@ -6,7 +6,8 @@
 #   - switchaudio-osx from Homebrew, plus hidapi/libusb/python for the G6 CLI
 #   - micctl into ~/.local/bin
 #   - the CoreAudio helper into ~/.local/libexec
-#   - no launchd agent, and nothing resident at all
+#   - one launchd agent: the gain guard, which holds the input level against
+#     apps that rewrite it. Event-driven, and it opens no audio stream
 #
 # This module used to install sox, the BlackHole 2ch driver and a launchd agent
 # running a gated capture chain, with BlackHole as the system default input so
@@ -32,6 +33,7 @@
 #
 # Flags:
 #   --no-packages   skip brew (micctl and the helper are still installed)
+#   --no-guard      do not run the gain guard agent (and remove it if present)
 
 set -e
 
@@ -39,6 +41,8 @@ source "$(cd -P "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/lib/package-manager.
 module_init "${BASH_SOURCE[0]}"
 
 parse_install_flags "$@"
+NO_GUARD=0
+[[ " $* " == *" --no-guard "* ]] && NO_GUARD=1
 
 if ! is_macos; then
     error "This module only applies to macOS; nothing to do here."
@@ -184,6 +188,28 @@ for name in mic-chain mic-monitor; do
     rm -f "$HOME/Library/LaunchAgents/com.dotfiles.$name.plist"
 done
 
+# The gain guard. macOS lets any app holding the card write its input gain and
+# offers no lock, so Zoom's auto-adjust and Chrome's AGC leave the mic quiet.
+# The guard holds MIC_GAIN_LIVE (and zero while muted). Needs the helper above.
+if (( NO_GUARD )); then
+    log "Skipping the gain guard (--no-guard)."
+    launchctl bootout "gui/$UID/com.dotfiles.mic-guard" 2>/dev/null || true
+    rm -f "$HOME/Library/LaunchAgents/com.dotfiles.mic-guard.plist"
+elif [[ -x "$HOME/.local/libexec/micctl-coreaudio" ]]; then
+    log "Installing the gain guard agent..."
+    mkdir -p "$HOME/Library/LaunchAgents"
+    agent="$HOME/Library/LaunchAgents/com.dotfiles.mic-guard.plist"
+    sed -e "s|{{ MICCTL }}|$HOME/.local/bin/micctl|g" \
+        -e "s|{{ LOGDIR }}|$HOME/.local/state/audio|g" \
+        "$MODULE_DIR/com.dotfiles.mic-guard.plist.tpl" > "$agent"
+    # bootout first so a re-run picks up a changed plist and a rebuilt helper.
+    launchctl bootout "gui/$UID/com.dotfiles.mic-guard" 2>/dev/null || true
+    launchctl bootstrap "gui/$UID" "$agent"
+    log "  guard loaded (log: ~/.local/state/audio/mic-guard.log)"
+else
+    warn "CoreAudio helper missing, so the gain guard was not installed."
+fi
+
 log "audio installation completed!"
-info "Nothing runs in the background. Apps select the card directly."
-info "Check it with: micctl status"
+info "One background agent: the gain guard. Apps select the card directly."
+info "Set the level with: micctl gain 0.8   Check it with: micctl status"

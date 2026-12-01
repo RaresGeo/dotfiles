@@ -124,11 +124,19 @@ MIC_INPUT_SOURCE="${MIC_INPUT_SOURCE:-}"
 # one variable that says so.
 MIC_MUTE_MECHANISM="${MIC_MUTE_MECHANISM:-gain}"
 
-# Where the gain goes back to when there is no remembered level to go back to:
-# a card that re-enumerated mid-mute, or a cleared state directory. Empty means
-# full scale, which on this card is half again louder than its own 0.65 -- so
-# it is worth setting per machine.
+# The card's input gain while live, 0..1. It is what unmute restores, and what
+# `micctl guard` holds the card at against every app that writes it -- Zoom's
+# "automatically adjust microphone volume", Chrome's WebRTC AGC, a fresh
+# re-enumeration at the card's own default. Change it with `micctl gain <v>`,
+# not the System Settings slider, which the guard will put back.
+#
+# Empty means unmanaged: the guard holds only the mute, and unmute falls back
+# to the level remembered at mute time, then full scale.
 MIC_GAIN_LIVE="${MIC_GAIN_LIVE:-}"
+# How far the gain may sit from MIC_GAIN_LIVE before the guard corrects it. The
+# G6 quantises its steps (0.80 reads back as 0.8006), so not zero.
+MIC_GAIN_TOLERANCE="${MIC_GAIN_TOLERANCE:-0.02}"
+GUARD_LABEL="com.dotfiles.mic-guard"
 
 # The card's own analog sidetone. Empty means "do not manage it".
 #
@@ -395,17 +403,27 @@ hw_mute_by_volume() {
         # function's own work seen on a second mute, and restoring it would
         # leave the mic silent with everything else reporting live.
         (( muted )) || printf '%s\n' "$now" > "$MUTE_VOLUME_FILE"
+        # The intent goes down BEFORE the write, not after it in mute_apply:
+        # `micctl guard` sees the gain drop the instant it happens, and if the
+        # muted file were not there yet it would read that as an app pulling
+        # the level down and put it straight back -- un-muting the keypress.
+        mkdir -p "$STATE_DIR"; : > "$MUTE_STATE_FILE"
         "$COREAUDIO_CTL" volume set "$dev" 0 >/dev/null 2>&1; rc=$?
+        (( rc == 0 )) || rm -f "$MUTE_STATE_FILE"
         (( rc == 3 )) && return 3
         (( rc == 0 )) || { echo "could not mute '$dev'" >&2; return 1; }
         printf 'muted'
     else
-        # In order: the level this mute recorded, the one configured for this
-        # machine, then full scale. Full scale is the wrong answer on a card
-        # that lives at 0.65, which is why MIC_GAIN_LIVE sits in front of it.
-        back="$(cat "$MUTE_VOLUME_FILE" 2>/dev/null)"
-        [[ -n "$back" ]] || back="$MIC_GAIN_LIVE"
+        # In order: the level configured for this machine, the one this mute
+        # recorded, then full scale. Configured comes FIRST: the recorded one is
+        # whatever the gain happened to be at the moment of muting, and that is
+        # very often a level an app's AGC or a fresh re-enumeration left behind
+        # -- restoring it made a quiet mic permanent (0.34 against a wanted
+        # 0.80, every docking, on 2026-11-23).
+        back="$MIC_GAIN_LIVE"
+        [[ -n "$back" ]] || back="$(cat "$MUTE_VOLUME_FILE" 2>/dev/null)"
         [[ -n "$back" ]] || back=1
+        rm -f "$MUTE_STATE_FILE"
         "$COREAUDIO_CTL" volume set "$dev" "$back" >/dev/null 2>&1; rc=$?
         (( rc == 3 )) && return 3
         (( rc == 0 )) || { echo "could not unmute '$dev'" >&2; return 1; }
@@ -667,6 +685,142 @@ mute_status() {
 }
 
 # ---------------------------------------------------------------------------
+# The guard
+# ---------------------------------------------------------------------------
+# macOS lets any app holding an input device write its gain, and there is no
+# setting anywhere that locks it. Zoom does it by default ("automatically
+# adjust microphone volume"), Chrome's WebRTC AGC does it from inside Meet with
+# no switch to turn it off, and a card coming back across the USB switch
+# arrives at its own default. Each one leaves you quiet with nothing saying so.
+#
+# So this holds the level instead of hoping for it: MIC_GAIN_LIVE while live,
+# zero while muted. The second half matters as much as the first -- the mute
+# IS a gain of zero, and AGC facing silence ramps the gain up, which would
+# un-mute you mid-call. The guard puts it back down.
+#
+# It reacts to CoreAudio's own change notifications (`coreaudio-ctl volume
+# watch`), so a correction lands within milliseconds rather than on a poll.
+# It does nothing until the card has been present for MIC_SETTLE_SECONDS after
+# an arrival, for the same reason dockctl waits: writes to a card that is still
+# enumerating fail, and the card is what was cycling on 2026-10-08.
+#
+# What it costs: the System Settings slider no longer sticks -- drag it and it
+# springs back. `micctl gain <v>` is the knob now, and it persists.
+
+# The gain the guard should hold right now, or nothing to leave it alone.
+# Re-reads local.conf each time, so `micctl gain` takes effect on a running
+# guard without a restart.
+guard_wanted() {
+    if [[ "$MIC_MUTE_MECHANISM" != flag && -e "$MUTE_STATE_FILE" ]]; then
+        printf '0'
+        return 0
+    fi
+    # shellcheck source=/dev/null
+    ( [[ -r "$LOCAL_CONF" ]] && source "$LOCAL_CONF" >/dev/null 2>&1; printf '%s' "${MIC_GAIN_LIVE:-}" )
+}
+
+guard_running() {
+    launchctl print "gui/$UID/$GUARD_LABEL" 2>/dev/null | grep -q 'state = running'
+}
+
+guard() {
+    local line v flag want arrived=0 now fixes=0 last_log=0
+    if [[ -z "$MIC_DEVICE" ]]; then
+        log guard "MIC_DEVICE is not set in $LOCAL_CONF, so there is nothing to guard"
+        exit 0
+    fi
+    if [[ ! -x "$COREAUDIO_CTL" ]]; then
+        log guard "$COREAUDIO_CTL is missing -- run ./install.sh audio"
+        exit 1
+    fi
+    log guard "holding '$MIC_DEVICE' at ${MIC_GAIN_LIVE:-(live level unmanaged)} while live, 0 while muted"
+    while IFS= read -r line; do
+        case "$line" in
+            arrived)
+                arrived=$(date '+%s')
+                log guard "'$MIC_DEVICE' arrived; holding from ${MIC_SETTLE_SECONDS}s on"
+                continue ;;
+            gone)
+                arrived=0
+                log guard "'$MIC_DEVICE' went away"
+                continue ;;
+            volume\ *) ;;
+            *) continue ;;
+        esac
+        (( arrived )) || continue
+        now=$(date '+%s')
+        (( now - arrived >= MIC_SETTLE_SECONDS )) || continue
+        # volume <v> mute <m>
+        # shellcheck disable=SC2086
+        set -- $line
+        v="${2:-}"; flag="${4:-0}"
+        [[ -n "$v" ]] || continue
+
+        # A capture mute flag nobody here set silences you with the gain
+        # looking fine. While live, nothing should be holding it.
+        if [[ ! -e "$MUTE_STATE_FILE" && "$flag" == 1 ]]; then
+            "$COREAUDIO_CTL" mute set "$MIC_DEVICE" 0 >/dev/null 2>&1 \
+                && log guard "cleared a capture mute flag something else set"
+        fi
+
+        want="$(guard_wanted)"
+        [[ -n "$want" ]] || continue
+        awk -v a="$v" -v b="$want" -v t="$MIC_GAIN_TOLERANCE" \
+            'BEGIN { d = a - b; if (d < 0) d = -d; exit !(d > t) }' || continue
+        if "$COREAUDIO_CTL" volume set "$MIC_DEVICE" "$want" >/dev/null 2>&1; then
+            fixes=$(( fixes + 1 ))
+            # AGC can fight for a while; one line a minute says so without
+            # filling the log.
+            if (( now - last_log >= 60 )); then
+                log guard "gain was $v, put back to $want ($fixes correction(s) since the last note)"
+                fixes=0
+                last_log=$now
+            fi
+        else
+            log guard "gain was $v and could not be put back to $want"
+        fi
+    done < <("$COREAUDIO_CTL" volume watch "$MIC_DEVICE")
+    log guard "the watcher exited; launchd restarts the guard"
+    exit 1
+}
+
+# `micctl gain`            what the card is at and what is held
+# `micctl gain 0.8 | 80%`  set the live level, persistently, and apply it now
+gain_cmd() {
+    local v="${1:-}" dev cur
+    dev="$(mic_device_fast)"
+    if [[ -z "$v" ]]; then
+        cur="$("$COREAUDIO_CTL" volume get "$dev" 2>/dev/null || echo '?')"
+        printf 'device   %s at %s\n' "$dev" "$cur"
+        printf 'held at  %s while live, 0 while muted%s\n' "${MIC_GAIN_LIVE:-(unmanaged)}" \
+            "$(guard_running && echo '' || echo '  [guard NOT running -- ./install.sh audio]')"
+        return 0
+    fi
+    if [[ "$v" =~ ^([0-9]{1,3})%$ ]]; then
+        v="$(awk -v p="${BASH_REMATCH[1]}" 'BEGIN { printf "%.2f", p / 100 }')"
+    fi
+    if ! [[ "$v" =~ ^(0?\.[0-9]+|0|1|1\.0+)$ ]]; then
+        echo "gain must be 0..1 or a percentage, e.g. 0.8 or 80%" >&2
+        return 1
+    fi
+    mkdir -p "$(dirname "$LOCAL_CONF")"
+    if [[ -f "$LOCAL_CONF" ]] && grep -q '^MIC_GAIN_LIVE=' "$LOCAL_CONF"; then
+        sed -i '' "s/^MIC_GAIN_LIVE=.*/MIC_GAIN_LIVE=$v/" "$LOCAL_CONF"
+    else
+        printf '\nMIC_GAIN_LIVE=%s\n' "$v" >> "$LOCAL_CONF"
+    fi
+    MIC_GAIN_LIVE="$v"
+    if [[ -e "$MUTE_STATE_FILE" ]]; then
+        echo "live level set to $v (muted now; applies on unmute)"
+    elif "$COREAUDIO_CTL" volume set "$dev" "$v" >/dev/null 2>&1; then
+        echo "live level set to $v"
+    else
+        echo "live level saved as $v, but '$dev' could not be written now" >&2
+        return 1
+    fi
+}
+
+# ---------------------------------------------------------------------------
 # Diagnostics
 # ---------------------------------------------------------------------------
 
@@ -702,7 +856,13 @@ status() {
     printf '  mechanism      %s\n' \
         "$( [[ "$MIC_MUTE_MECHANISM" == flag ]] \
             && echo "input mute flag  [every app can read this]" \
-            || echo "input gain to zero  (restores to $(cat "$MUTE_VOLUME_FILE" 2>/dev/null || echo "${MIC_GAIN_LIVE:-1.0000}"))" )"
+            || echo "input gain to zero  (restores to ${MIC_GAIN_LIVE:-$(cat "$MUTE_VOLUME_FILE" 2>/dev/null || echo 1.0000)})" )"
+    echo
+    echo "Gain"
+    printf '  device         %s\n' "$("$COREAUDIO_CTL" volume get "$mic" 2>/dev/null || echo '(cannot read)')"
+    printf '  held at        %s while live, 0 while muted\n' "${MIC_GAIN_LIVE:-(unmanaged)}"
+    printf '  guard          %s\n' \
+        "$(guard_running && echo "running  (log: $STATE_DIR/mic-guard.log)" || echo "NOT running -- apps can change the gain; ./install.sh audio")"
     echo
     echo "Microphone"
     printf '  device         %s%s\n' "$mic" \
@@ -778,7 +938,11 @@ micctl -- mute, sidetone and the mute lamp for the desk microphone
   micctl ready                         exit 0 once the card is attached,
                                        answering and settled. What dockctl waits
                                        for before it writes anything
-  micctl status                        devices, mute, sidetone, lamp
+  micctl gain [<0..1>|<N>%]            show, or persistently set, the live input
+                                       gain the guard holds the card at
+  micctl guard                         hold the gain against apps that change
+                                       it (Zoom, Chrome AGC). Run by launchd
+  micctl status                        devices, mute, gain, sidetone, lamp
 
 There is no chain, no gate and no virtual device any more: apps use the card
 directly. Settings live in ~/.config/audio/local.conf; see audio/README.md.
@@ -801,6 +965,8 @@ case "${1:-status}" in
         esac
         ;;
     claim)  mic_claim ;;
+    gain)   gain_cmd "${2:-}" ;;
+    guard)  guard ;;
     ready)
         why="$(mic_ready_reason)"
         if [[ -n "$why" ]]; then echo "$why"; exit 1; fi
