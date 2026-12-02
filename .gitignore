@@ -6,3 +6,6 @@ debug
 foo.*
 *.log
 data
+
+# Per-device zsh overrides: sourced by zsh/.zshrc, never committed
+zsh/local.zsh
