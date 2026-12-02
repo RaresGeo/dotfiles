@@ -232,3 +232,29 @@ alias sshhp='ssh daniel@$(cat ~/.ssh/homelab_hp_ip)'
 passman() { 
     /.topsecret/passman.py "$@"
 }
+
+# SSH agent: reuse the one the session provides (launchd, gcr, a forwarded one),
+# else share a single agent across shells on a fixed socket. Then load every
+# key in ~/.ssh that has a .pub next to it and isn't in the agent yet.
+if [[ -o interactive ]] && command -v ssh-agent &>/dev/null; then
+	() {
+		ssh-add -l &>/dev/null
+		if (( $? == 2 )); then
+			export SSH_AUTH_SOCK="$HOME/.ssh/agent/zsh.sock"
+			ssh-add -l &>/dev/null
+			if (( $? == 2 )); then
+				mkdir -p -m 700 "${SSH_AUTH_SOCK:h}"
+				rm -f "$SSH_AUTH_SOCK"
+				eval "$(ssh-agent -s -a "$SSH_AUTH_SOCK")" >/dev/null
+			fi
+		fi
+
+		local loaded pub
+		loaded=$(ssh-add -l 2>/dev/null)
+		(( $? == 2 )) && return
+		for pub in $HOME/.ssh/*.pub(N); do
+			[[ -f ${pub%.pub} ]] || continue
+			[[ $loaded == *"${${(s: :)$(ssh-keygen -lf $pub)}[2]}"* ]] || ssh-add -q ${pub%.pub}
+		done
+	}
+fi
