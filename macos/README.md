@@ -75,10 +75,12 @@ Nothing can be assumed, so docking asserts a known state through `micctl`:
 **unmuted, lamp white, sidetone on**.
 
 Starting from unmuted matters because a mute left over from before the handover
-is invisible *by design* — `micctl` mutes the microphone rather than the sink
-precisely so that no app can see it — and the lamp, which is the only indicator
-there is, is on the card that just came back from the other machine. Set
-`MIC_APPLY=0` to leave the microphone alone.
+is invisible *by design* — `micctl` zeroes the card's input gain rather than
+setting a mute flag, precisely so that no app can read it — and the lamp, which
+is the only indicator there is, is on the card that just came back from the
+other machine. It also puts the gain back: a re-enumerated card arrives at its
+own default level, not the zero a mute left. Set `MIC_APPLY=0` to leave the
+microphone alone.
 
 Only on the transition, not every poll: asserting it on a five-second timer would
 fight the mute key and unmute you a moment after you pressed it.

@@ -63,8 +63,9 @@ link audio/bin/micctl "$HOME/.local/bin/micctl"
 
 # A device with several physical inputs behind one USB interface -- the G6 has
 # four -- exposes which one it is listening on as a CoreAudio "data source", and
-# macOS ships no CLI that can set one. The same helper carries the capture-side
-# mute flag and the sidetone, neither of which SwitchAudioSource can reach on a
+# macOS ships no CLI that can set one. The same helper carries the input gain --
+# which is how the mute key works, because a mute flag is something apps can
+# read -- and the sidetone, neither of which SwitchAudioSource can reach on a
 # device by name. Without it micctl can report the input source and sidetone but
 # not correct them, and the mute key does not work at all.
 if command -v clang >/dev/null 2>&1; then
@@ -127,6 +128,18 @@ if [[ ! -e "$conf" ]]; then
 
 # Used when the card is not attached -- undocked, or handed to another machine.
 # MIC_FALLBACK="MacBook Pro Microphone"
+
+# How the mute key reaches silence. `gain` zeroes the card's input gain, which
+# no app can read as a mute -- Chrome reads a mute FLAG and Google Meet
+# announces it over its own mute button. `flag` uses the flag anyway, which is
+# the better choice on a machine where nothing holds the mic directly, and the
+# way out if Chrome's AGC ever fights the gain. See audio/README.md.
+# MIC_MUTE_MECHANISM=gain
+#
+# The level to restore on unmute when there is no remembered one -- a card that
+# re-enumerated mid-mute, or a cleared state dir. Empty means FULL SCALE, so set
+# this on a card that lives below it or an unmute will be startling.
+# MIC_GAIN_LIVE=0.6513
 
 # The card's own analog mic monitoring -- the sidetone. Volatile, and the desk
 # machine turns it off when it takes the card, so micctl asserts it; the mute key

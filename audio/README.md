@@ -11,7 +11,7 @@ nothing resident.
 | File | Does |
 |------|------|
 | `bin/micctl` | `mute`, `sidetone`, `claim`, `ready`, `status`. One-shot; nothing runs in the background. |
-| `src/coreaudio-ctl.c` | Reads and sets a named device's capture mute flag, its input source, its sidetone and its input gain. macOS shows all of them in System Settings but ships no CLI for any, and `SwitchAudioSource` can only reach the mute flag on whatever is the *default* input. Built by `install.sh`. |
+| `src/coreaudio-ctl.c` | Reads and sets a named device's input gain (which is how mute works here), its capture mute flag, its input source and its sidetone. macOS shows all of them in System Settings but ships no CLI for any, and `SwitchAudioSource` can only reach the mute flag on whatever is the *default* input. Built by `install.sh`. |
 | `~/.config/audio/local.conf` | Device names and colours for this machine. Seeded by `install.sh`, not tracked: it is the only per-host part. |
 
 The **Option+B** mute key is a Karabiner rule, so it lives in that module
@@ -68,27 +68,69 @@ micctl mute on|off
 micctl mute status
 ```
 
-Mute sets CoreAudio's mute flag on the **capture side of the card**, and the
-reason is not a technicality.
+Mute takes the card's **input gain to zero**. It does not set CoreAudio's mute
+flag, and the reason is not a technicality.
 
-The obvious implementation is the mute flag on the default input — which is now
-the card itself, so the flag would sit on the very device every app is holding.
-Chrome reads it, and Google Meet answers a deliberate Option+B with *"your
-microphone is muted"* over the top of its own mute button. Being told in every
-call that the thing you just did on purpose is a fault is worse than the
-problem the flag solved.
+The flag was the obvious implementation, and it *was* invisible here — not
+because of anything about the flag, but because of the topology. Apps held
+BlackHole, the flag went on the physical card, and those were two different
+devices. Then [the chain went](#there-used-to-be-a-gate-here) and apps began
+selecting the card directly, so the identical write started landing on the
+exact device Chrome has open. Chrome reads the flag, and Google Meet answers a
+deliberate Option+B with *"your microphone is muted"* over the top of its own
+mute button. Being told in every call that the thing you just did on purpose is
+a fault is worse than the problem the flag solved.
 
-So the flag goes where the app is not looking. What an app sees is a live,
-unmuted device carrying a silent room: nothing to detect, nothing to override.
-Measured through a capture that was already open — peak amplitude `0.000639`
-live, exactly `0.000000` muted.
+So the mute moved to a control that silences the capture without ever claiming
+to. **Nothing reports input gain as a mute.** What an app sees is a live,
+unmuted device carrying a silent room: nothing to detect, nothing to announce,
+nothing to override.
 
-`SwitchAudioSource` cannot do this: its `-m` ignores `-s` and only ever acts on
-the current default input. That is why `coreaudio-ctl` exists.
+Measured on this card, recording what an app would record:
 
-The consequence is that **a mute here is invisible to everything except the
-lamp and the sidetone.** Nothing will tell you. That is the point, and it is
-also why both indicators matter.
+| | peak amplitude | mute flag |
+|---|---|---|
+| live | `0.025787` | `0` |
+| muted (gain `0`) | `0.000031` | `0` |
+
+At 32-bit the muted capture is a *constant* `-0.000011` — maximum and minimum
+amplitude identical, so it is a fixed DC offset from the ADC and not a signal
+at all. The flag reading `0` while muted is the whole point of the change.
+
+`SwitchAudioSource` cannot do any of this: its `-m` ignores `-s` and only ever
+acts on the current default input. That is why `coreaudio-ctl` exists.
+
+### What this costs
+
+The level has to be **remembered** across the mute, because zeroing it is the
+mute. `~/.local/state/audio/premute-gain` holds it; `MIC_GAIN_LIVE` is the
+fallback when a card re-enumerated mid-mute and that record is gone. Without
+`MIC_GAIN_LIVE` set, an unmute in that case lands on full scale, which on this
+card is half again louder than its own `0.65`.
+
+One thing genuinely *is* visible now, and it is worth saying rather than
+glossing: the input slider in **System Settings > Sound > Input** sits at zero
+while muted, because `coreaudio-ctl volume set` writes element 0 and every
+channel. A person looking at that panel can tell. No app asking the device
+whether it is muted can.
+
+**The risk worth knowing about:** Chrome's WebRTC automatic gain control writes
+this same property. Facing pure silence it can ramp the gain back up, which
+would un-mute you mid-call and say nothing about it — strictly worse than the
+cosmetic problem this fixes. Two things guard it. `micctl mute status` reports a
+device that disagrees with the recorded mute instead of smoothing it over:
+
+```
+live  (but recorded as muted -- something released the mute)
+```
+
+And `MIC_MUTE_MECHANISM=flag` puts the old flag back, as one line in
+`local.conf`, for a machine where nothing holds the mic directly and the flag
+is therefore the better of the two.
+
+Either way, **a mute here is invisible to every app, and so to everything
+except the lamp and the sidetone.** Nothing will tell you. That is the point,
+and it is also why both indicators matter.
 
 ## Sidetone
 
@@ -257,6 +299,23 @@ With no virtual device competing, the card being picked **is** the wanted
 outcome, so there is nothing to correct. Turn it on if macOS starts picking
 something else.
 
+## Settings
+
+Everything can be overridden from the environment, or permanently in
+`~/.config/audio/local.conf`, which is not tracked.
+
+| Variable | Default | Does |
+|---|---|---|
+| `MIC_DEVICE` | *(empty)* | The card. Empty follows whatever macOS calls the default input, so a laptop with only a built-in mic needs no config. |
+| `MIC_FALLBACK` | `MacBook Pro Microphone` | Used when the card is away on the other machine. |
+| `MIC_MUTE_MECHANISM` | `gain` | `gain` zeroes the input gain, which no app can read as a mute. `flag` uses CoreAudio's mute flag, which every app holding the card *can* read — right for a machine where nothing holds the mic directly, and the way out if Chrome's AGC ever fights the gain. |
+| `MIC_GAIN_LIVE` | *(empty)* | The level to restore when there is no remembered one — a card that re-enumerated mid-mute, or a cleared state dir. Empty means full scale, so **set this** on a card that lives below it. `0.6513` here. |
+| `MIC_SIDETONE` | *(empty)* | `on`/`off`, or empty to leave the sidetone alone. |
+| `MIC_SIDETONE_DB` | `6` | Sidetone level. |
+| `MIC_RGB_LIVE` / `MIC_RGB_MUTED` | *(empty)* | `"R G B"`, 0–255. Both empty means do not touch the lighting. |
+| `MIC_ASSERT_INPUT_SOURCE` | `0` | See above. |
+| `MIC_CLAIM_DEFAULT_INPUT` | `0` | See above. |
+
 ## Status
 
 ```bash
@@ -268,7 +327,8 @@ micctl claim        # assert what a just-arrived card forgets
 ```
 Mute
   state          live
-  applied to     Sound BlasterX G6  (capture side, where no app can see it)
+  applied to     Sound BlasterX G6
+  mechanism      input gain to zero  (restores to 0.6513)
 
 Microphone
   device         Sound BlasterX G6
@@ -291,7 +351,7 @@ Lamp
 | Symptom | Cause |
 |---------|-------|
 | Apps get silence | Check `input source` in `micctl status`. A card parked on `Line In` records an empty jack, and that is the one failure where every other indicator stays green. |
-| An app says your microphone is muted when you muted it deliberately | Not from here: the flag is on the capture side, where no app can read it. Something else set a mute flag on the device the app holds. |
+| An app says your microphone is muted when you muted it deliberately | Not from here: mute zeroes the input gain and leaves the mute flag at `0`, and no app reads gain as a mute. Check `micctl status` reports the `gain` mechanism rather than `flag`; if it does, something else set a mute flag on the device the app holds. |
 | The lamp did not change on Option+B | The mute still happened — only the lamp is gated. `micctl status` says why under `warm-up`: `not attached` means the card is on the other machine, `not answering` means it is mid-enumeration. It catches up on the next press. |
 | The lamp is wrong after docking | `dockctl status` says whether an assertion is still armed and what it is waiting on. A card that never settles is the open hardware problem, not this. |
 | `dock-watch.log` says `microphone: gave up after 300s` | The card never arrived — it stayed with the desk machine, or the switch did not hand over. `micctl ready` says which. |

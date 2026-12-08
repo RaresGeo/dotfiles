@@ -12,13 +12,13 @@
 //                  host. This is the sidetone.
 //   mute           the device's own capture mute flag, reached BY NAME. That is
 //                  the part SwitchAudioSource cannot do: its -m ignores -s and
-//                  only ever acts on the current default input. micctl needs the
-//                  flag on the microphone rather than on the default input,
-//                  because the default input here is the sink every app holds --
-//                  and an app that can see the flag treats a deliberate mute as
-//                  a fault and says so over its own mute button.
-//   volume         the input gain as a 0..1 scalar, which is how a microphone
-//                  with no mute control of its own gets muted.
+//                  only ever acts on the current default input. micctl no longer
+//                  mutes WITH this -- an app that can see the flag treats a
+//                  deliberate mute as a fault and says so over its own mute
+//                  button, and apps hold the card directly now -- but it still
+//                  reads it as a liveness probe and clears a stale one.
+//   volume         the input gain as a 0..1 scalar. This is how micctl mutes:
+//                  zero is silence, and nothing reports a gain as a mute.
 //
 // macOS shows this as "Input Source" under System Settings > Sound > Input, for
 // devices that have more than one physical input behind one USB interface. The
