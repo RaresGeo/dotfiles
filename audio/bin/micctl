@@ -144,8 +144,11 @@ GUARD_LABEL="com.dotfiles.mic-guard"
 # because it monitors in software there. So this has to be asserted rather than
 # assumed, and the mute key owns it -- muting the host cannot reach an analog
 # tap that never leaves the device.
+#
+# The level defaults to +9 dB, the top of the card's -64..+9 range: at +6 the
+# sidetone sat audibly under the mic as heard on a call.
 MIC_SIDETONE="${MIC_SIDETONE:-}"
-MIC_SIDETONE_DB="${MIC_SIDETONE_DB:-6}"
+MIC_SIDETONE_DB="${MIC_SIDETONE_DB:-9}"
 
 # The card's lamp as a mute indicator. Muting switches the sidetone off as
 # well, so you can hear that you are muted -- but only while you are talking,

@@ -149,7 +149,7 @@ if [[ ! -e "$conf" ]]; then
 # machine turns it off when it takes the card, so micctl asserts it; the mute key
 # switches it, because muting the host cannot reach an analog tap inside the card.
 # MIC_SIDETONE="on"
-# MIC_SIDETONE_DB=6
+# MIC_SIDETONE_DB=9   # the card tops out at +9
 
 # The card's lamp as a mute indicator, "R G B" each 0-255. Needs the G6 CLI.
 # This is the only setting here written over HID rather than CoreAudio, which

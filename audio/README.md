@@ -340,7 +340,7 @@ Everything can be overridden from the environment, or permanently in
 | `MIC_GAIN_LIVE` | *(empty)* | The live input gain, 0–1. What unmute restores **and what the guard holds the card at**. Set it with `micctl gain 0.8` (or `80%`), not the System Settings slider, which the guard puts back. Empty leaves the live level unmanaged. |
 | `MIC_GAIN_TOLERANCE` | `0.02` | How far the gain may drift before the guard corrects it; the G6 quantises its steps. |
 | `MIC_SIDETONE` | *(empty)* | `on`/`off`, or empty to leave the sidetone alone. |
-| `MIC_SIDETONE_DB` | `6` | Sidetone level. |
+| `MIC_SIDETONE_DB` | `9` | Sidetone level in dB. The card accepts -64 to +9; at +6 the sidetone sits under the mic. |
 | `MIC_RGB_LIVE` / `MIC_RGB_MUTED` | *(empty)* | `"R G B"`, 0–255. Both empty means do not touch the lighting. |
 | `MIC_ASSERT_INPUT_SOURCE` | `0` | See above. |
 | `MIC_CLAIM_DEFAULT_INPUT` | `0` | See above. |
@@ -367,7 +367,7 @@ Microphone
 
 Sidetone
   device         on
-  wanted         on at 6 dB, following mute
+  wanted         on at 9 dB, following mute
   output         Sound BlasterX G6
 
 Lamp
