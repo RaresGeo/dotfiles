@@ -299,6 +299,34 @@ With no virtual device competing, the card being picked **is** the wanted
 outcome, so there is nothing to correct. Turn it on if macOS starts picking
 something else.
 
+## The gain guard
+
+macOS has no way to lock an input device's gain: any app holding the card may
+write it. Zoom does by default ("Automatically adjust microphone volume"),
+Chrome's WebRTC AGC does from inside Meet with no switch to turn it off, and a
+card coming back across the USB switch arrives at its own default. Each leaves
+you quiet with nothing saying so -- on 2026-11-23 the card sat at 0.34 against
+a wanted 0.80, and unmute kept restoring that, because the level remembered at
+mute time won over `MIC_GAIN_LIVE`. Unmute now restores `MIC_GAIN_LIVE` first.
+
+`micctl guard`, run by the `com.dotfiles.mic-guard` launch agent, holds the
+level instead: `MIC_GAIN_LIVE` while live, **zero while muted** -- so AGC facing
+a silent, gain-muted mic cannot ramp it back up and un-mute you mid-call. It
+also clears a capture mute flag something else set while you are live.
+
+It is event-driven (`coreaudio-ctl volume watch` prints on every CoreAudio
+change, plus a 5 s tick as a safety net), so corrections land in well under a
+second. It opens no audio stream, and after an arrival it writes nothing until
+the card has been present for `MIC_SETTLE_SECONDS`, for the same reason dockctl
+waits. The mute key records its intent before it touches the gain, so the
+guard never mistakes a mute for an app pulling the level down.
+
+The cost: the System Settings input slider no longer sticks. `micctl gain`
+shows and sets the level; it is saved in `local.conf` and a running guard picks
+it up immediately. Corrections are logged, at most one line a minute, in
+`~/.local/state/audio/mic-guard.log`. `./install.sh audio --no-guard` removes
+the agent.
+
 ## Settings
 
 Everything can be overridden from the environment, or permanently in
@@ -309,7 +337,8 @@ Everything can be overridden from the environment, or permanently in
 | `MIC_DEVICE` | *(empty)* | The card. Empty follows whatever macOS calls the default input, so a laptop with only a built-in mic needs no config. |
 | `MIC_FALLBACK` | `MacBook Pro Microphone` | Used when the card is away on the other machine. |
 | `MIC_MUTE_MECHANISM` | `gain` | `gain` zeroes the input gain, which no app can read as a mute. `flag` uses CoreAudio's mute flag, which every app holding the card *can* read — right for a machine where nothing holds the mic directly, and the way out if Chrome's AGC ever fights the gain. |
-| `MIC_GAIN_LIVE` | *(empty)* | The level to restore when there is no remembered one — a card that re-enumerated mid-mute, or a cleared state dir. Empty means full scale, so **set this** on a card that lives below it. `0.6513` here. |
+| `MIC_GAIN_LIVE` | *(empty)* | The live input gain, 0–1. What unmute restores **and what the guard holds the card at**. Set it with `micctl gain 0.8` (or `80%`), not the System Settings slider, which the guard puts back. Empty leaves the live level unmanaged. |
+| `MIC_GAIN_TOLERANCE` | `0.02` | How far the gain may drift before the guard corrects it; the G6 quantises its steps. |
 | `MIC_SIDETONE` | *(empty)* | `on`/`off`, or empty to leave the sidetone alone. |
 | `MIC_SIDETONE_DB` | `6` | Sidetone level. |
 | `MIC_RGB_LIVE` / `MIC_RGB_MUTED` | *(empty)* | `"R G B"`, 0–255. Both empty means do not touch the lighting. |
